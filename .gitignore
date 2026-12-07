@@ -1,0 +1,8 @@
+/target
+/dist
+# konfigurasi lokal (berisi path file di komputer masing-masing)
+program-gaji.toml
+# data gaji / absensi jangan masuk git
+*.csv
+Sample/
+*Perhitungan Gaji*.xlsx
