@@ -1275,12 +1275,14 @@ impl App {
         card(ui, |ui| {
             section_title(ui, "Aturan perhitungan", "Berlaku untuk semua grup.");
             let a = &mut self.cfg.aturan;
+            let lebar_label = (ui.available_width() * 0.5).min(440.0);
             egui::Grid::new("grid_aturan")
                 .num_columns(2)
                 .spacing([24.0, 10.0])
                 .show(ui, |ui| {
                     let baris = |ui: &mut egui::Ui, judul: &str, ket: &str| {
                         ui.vertical(|ui| {
+                            ui.set_width(lebar_label);
                             ui.spacing_mut().item_spacing.y = 0.0;
                             ui.label(judul);
                             ui.label(muted(ket));
