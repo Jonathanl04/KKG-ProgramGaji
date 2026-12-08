@@ -344,7 +344,9 @@ mod tests {
             premi_hadir: 5,
         };
         let g = hitung_gaji(&k, &a, &grup, &aturan, input);
-        assert_eq!(g.gaji_pokok, 735_000 - 735_000 / 25);
+        assert_eq!(g.gaji_pokok, 735_000 - 735_000 / 21);
+        let g_sabtu_on = hitung_gaji(&k, &a, &GrupJadwal::sabtu_on(), &aturan, input);
+        assert_eq!(g_sabtu_on.gaji_pokok, 735_000 - 735_000 / 25);
         assert_eq!(g.gaji_harian, 108_000 * 4);
         assert_eq!(g.uang_makan, 18_000 * 2);
         assert_eq!(g.premi_hadir, 0); // tidak masuk 1 hari

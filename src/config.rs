@@ -83,7 +83,7 @@ impl GrupJadwal {
             hadir_hari_libur: HadirHariLibur::Lembur,
             istirahat_libur_menit: 0,
             pengali_lembur_libur: 1.0,
-            pembagi_gaji_pokok: 25.0,
+            pembagi_gaji_pokok: 21.0,
         }
     }
 

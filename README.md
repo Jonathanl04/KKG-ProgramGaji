@@ -56,7 +56,7 @@ Per karyawan per tanggal diambil **tap pertama** dan **tap terakhir**.
   - *Dihitung lembur*: (tap terakhir − tap pertama − istirahat) jadi jam lembur libur (min. 30 menit), tidak menambah HM.
   - *Dihitung hari kerja*: seperti program lama (Sabtu On: hari Minggu).
   - *Diabaikan*.
-- **Gaji Pokok** = GP − (HK − HM) × GP / pembagi (default 25)
+- **Gaji Pokok** = GP − (HK − HM) × GP / pembagi (default 21 untuk Sabtu Off, 25 untuk Sabtu On)
 - **Gaji Harian** = tarif × HM
 - **Uang Makan** = tarif × (HM − HT)
 - **Premi Hadir** = premi × 100% / 75% / 50% (0/1/2 hari telat), hanya jika HM = PH dan total telat < 90 menit
