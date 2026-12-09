@@ -1,6 +1,6 @@
 [package]
 name = "program-gaji"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 description = "Program penghitungan gaji karyawan KKG (UI)"
 
