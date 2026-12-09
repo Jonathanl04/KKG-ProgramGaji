@@ -5,6 +5,7 @@
 //! sehingga perubahan kebijakan cukup diatur dari menu Pengaturan tanpa
 //! mengubah kode.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -12,6 +13,14 @@ use serde::{Deserialize, Serialize};
 
 pub const CONFIG_FILE: &str = "program-gaji.toml";
 pub const TEMPLATE_SLIP: &str = "Setting/Print - Master.xlsx";
+pub const FILE_KERJA_DIR: &str = "file-kerja";
+
+fn exe_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
 
 pub const NAMA_HARI: [&str; 7] = [
     "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu",
@@ -204,11 +213,7 @@ impl Config {
     }
 
     pub fn path() -> PathBuf {
-        let dir = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(Path::to_path_buf))
-            .unwrap_or_else(|| PathBuf::from("."));
-        dir.join(CONFIG_FILE)
+        exe_dir().join(CONFIG_FILE)
     }
 
     pub fn load() -> (Self, Option<String>) {
@@ -242,11 +247,7 @@ impl Config {
     /// Path template slip; relatif terhadap folder .exe jika bukan path absolut.
     pub fn template_slip_path() -> PathBuf {
         let p = PathBuf::from(TEMPLATE_SLIP);
-        let exe_dir = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(Path::to_path_buf))
-            .unwrap_or_else(|| PathBuf::from("."));
-        let cand = exe_dir.join(&p);
+        let cand = exe_dir().join(&p);
         if cand.exists() {
             cand
         } else {
@@ -255,9 +256,106 @@ impl Config {
     }
 }
 
+/// File kerja (absensi, file karyawan, folder hasil) yang diingat per pengguna Windows.
+///
+/// Dipakai di RemoteApp: `program-gaji.toml` di folder program dipakai bersama semua
+/// pengguna server, jadi path file tiap pengguna disimpan di file terpisah per nama
+/// pengguna Windows, di folder `file-kerja` di samping .exe.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileKerja {
+    pub file_absensi: String,
+    pub folder_output: String,
+    /// Nama profil → path file karyawan.
+    pub profil: BTreeMap<String, String>,
+}
+
+impl FileKerja {
+    pub fn dari(cfg: &Config) -> Self {
+        Self {
+            file_absensi: cfg.file_absensi.clone(),
+            folder_output: cfg.folder_output.clone(),
+            profil: cfg
+                .profil
+                .iter()
+                .filter(|p| !p.file.is_empty())
+                .map(|p| (p.nama.clone(), p.file.clone()))
+                .collect(),
+        }
+    }
+
+    /// Mengisi path ke `cfg`, hanya yang lolos `boleh` (mis. masih ada di drive pengguna).
+    pub fn terapkan(&self, cfg: &mut Config, boleh: impl Fn(&Path, bool) -> bool) {
+        if boleh(Path::new(&self.file_absensi), false) {
+            cfg.file_absensi = self.file_absensi.clone();
+        }
+        if boleh(Path::new(&self.folder_output), true) {
+            cfg.folder_output = self.folder_output.clone();
+        }
+        for p in &mut cfg.profil {
+            if let Some(file) = self.profil.get(&p.nama) {
+                if boleh(Path::new(file), false) {
+                    p.file = file.clone();
+                }
+            }
+        }
+    }
+
+    /// `<folder program>\file-kerja\<nama pengguna Windows>.toml`.
+    pub fn path() -> Option<PathBuf> {
+        let user: String = std::env::var("USERNAME")
+            .ok()?
+            .trim()
+            .chars()
+            .map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { '_' } else { c })
+            .collect();
+        if user.is_empty() || user.chars().all(|c| c == '.') {
+            return None;
+        }
+        Some(exe_dir().join(FILE_KERJA_DIR).join(format!("{user}.toml")))
+    }
+
+    pub fn load() -> Self {
+        Self::path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| toml::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let path = Self::path().context("Nama pengguna Windows tidak ditemukan")?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&path, toml::to_string_pretty(self)?)
+            .with_context(|| format!("menyimpan {}", path.display()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_kerja_hanya_menerapkan_path_yang_boleh() {
+        let mut asal = Config {
+            file_absensi: "ada.csv".into(),
+            folder_output: "hilang".into(),
+            ..Config::default()
+        };
+        asal.profil[0].file = "ada.xlsx".into();
+        asal.profil[1].file = "hilang.xlsx".into();
+        let simpan = FileKerja::dari(&asal);
+        let simpan: FileKerja = toml::from_str(&toml::to_string(&simpan).unwrap()).unwrap();
+
+        let mut cfg = Config::default();
+        simpan.terapkan(&mut cfg, |p, _| p.to_string_lossy().starts_with("ada"));
+
+        assert_eq!(cfg.file_absensi, "ada.csv");
+        assert!(cfg.folder_output.is_empty());
+        assert_eq!(cfg.profil[0].file, "ada.xlsx");
+        assert!(cfg.profil[1].file.is_empty());
+    }
 
     #[test]
     fn config_roundtrip() {

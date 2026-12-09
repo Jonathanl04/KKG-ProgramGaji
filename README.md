@@ -81,9 +81,11 @@ Untuk distribusi, salin `program-gaji.exe` dan folder `Setting/` ke folder yang 
 Aktifkan pengalihan drive pada koneksi RemoteApp. Pilih file absensi, file
 karyawan, dan folder hasil dari drive komputer pengguna, misalnya `\\tsclient\C`.
 Hasil gaji masuk ke folder absensi secara bawaan. Hasil cetak slip masuk ke folder
-file perhitungan yang dipilih. Pilihan file dan folder hanya berlaku sampai
-program ditutup. Template slip tetap memakai file bawaan di folder program pada
-server.
+file perhitungan yang dipilih. Pilihan file dan folder diingat per pengguna
+Windows di `file-kerja\<nama pengguna>.toml` dalam folder program, jadi folder
+program harus bisa ditulis pengguna. Saat program dibuka, file yang sudah tidak ada
+di drive komputer pengguna diabaikan. Template slip tetap memakai file bawaan di
+folder program pada server.
 
 ## Pembaruan di Windows
 

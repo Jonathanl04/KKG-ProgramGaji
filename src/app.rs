@@ -9,7 +9,9 @@ use chrono::{Local, NaiveDate};
 use eframe::egui::{self, Color32, RichText, Stroke, StrokeKind};
 
 use crate::calc::{InputGrup, Periode};
-use crate::config::{Config, GrupJadwal, HadirHariLibur, JenisFile, Profil, NAMA_HARI};
+use crate::config::{
+    Config, FileKerja, GrupJadwal, HadirHariLibur, JenisFile, Profil, NAMA_HARI,
+};
 use crate::input::{baca_absensi, baca_karyawan, normalisasi_nama, perlu_password, Absensi};
 use crate::proses::{format_rupiah, proses, Laporan, Permintaan, RingkasanFile};
 use crate::slip::buat_slip;
@@ -88,6 +90,8 @@ pub struct App {
     sedang_slip: bool,
     slip_hasil: Vec<(PathBuf, Result<(PathBuf, usize), String>)>,
     tersimpan: String,
+    /// File kerja yang terakhir disimpan untuk pengguna ini (RemoteApp).
+    file_kerja: FileKerja,
     status_simpan: Option<(Level, String)>,
     #[cfg(all(windows, target_arch = "x86_64"))]
     update: crate::update_ui::Update,
@@ -193,8 +197,13 @@ impl App {
         let (mut cfg, err) = Config::load();
         let sesi_remote = sesi_remote();
         if sesi_remote {
+            // Path di program-gaji.toml milik bersama; pakai file kerja milik pengguna ini.
             cfg.lupakan_file_kerja();
+            FileKerja::load().terapkan(&mut cfg, |p, folder| {
+                path_komputer_pengguna(p) && if folder { p.is_dir() } else { p.is_file() }
+            });
         }
+        let file_kerja = FileKerja::dari(&cfg);
         let (tx, rx) = channel();
         let tersimpan = sidik_pengaturan(&cfg);
         let mut app = Self {
@@ -226,6 +235,7 @@ impl App {
             sedang_slip: false,
             slip_hasil: Vec::new(),
             tersimpan,
+            file_kerja,
             status_simpan: None,
             #[cfg(all(windows, target_arch = "x86_64"))]
             update: crate::update_ui::Update::new(&cc.egui_ctx, can_update),
@@ -246,6 +256,21 @@ impl App {
             level,
             format!("[{}] {}", Local::now().format("%H:%M:%S"), m.into()),
         ));
+    }
+
+    /// RemoteApp: simpan file kerja ke profil pengguna begitu ada yang berubah.
+    fn simpan_file_kerja(&mut self) {
+        if !self.sesi_remote {
+            return;
+        }
+        let sekarang = FileKerja::dari(&self.cfg);
+        if sekarang == self.file_kerja {
+            return;
+        }
+        if let Err(e) = sekarang.save() {
+            self.catat(Level::Warn, format!("Pilihan file tidak bisa diingat: {e:#}"));
+        }
+        self.file_kerja = sekarang;
     }
 
     fn dialog_file_kerja(&self, awal: Option<&Path>) -> rfd::FileDialog {
@@ -1945,6 +1970,7 @@ fn tampil_hasil(ui: &mut egui::Ui, h: &HasilProses, sesi_remote: bool) -> bool {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.terima_pesan();
+        self.simpan_file_kerja();
         let ctx = ui.ctx().clone();
 
         #[cfg(all(windows, target_arch = "x86_64"))]
