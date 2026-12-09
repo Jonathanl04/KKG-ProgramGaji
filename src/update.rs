@@ -433,6 +433,10 @@ struct HelperWindow {
 }
 
 impl eframe::App for HelperWindow {
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if let Some((parent, stage, target)) = self.job.take() {
@@ -529,6 +533,10 @@ pub fn helper_mode() -> Option<eframe::Result> {
             .with_resizable(false)
             .with_minimize_button(false)
             .with_always_on_top(),
+        // Jendela pemasangan selalu ukuran tetap: jangan pakai atau simpan state jendela.
+        // File ini tidak pernah ditulis, jadi folder stage tetap bisa dihapus.
+        persist_window: false,
+        persistence_path: Some(stage.join("jendela.ron")),
         ..Default::default()
     };
     Some(eframe::run_native(

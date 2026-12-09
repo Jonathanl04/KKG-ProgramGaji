@@ -1,11 +1,11 @@
 [package]
 name = "program-gaji"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 description = "Program penghitungan gaji karyawan KKG (UI)"
 
 [dependencies]
-eframe = "0.35"
+eframe = { version = "0.35", features = ["persistence"] }
 rfd = "0.18"
 calamine = "0.40"
 rust_xlsxwriter = "0.105"

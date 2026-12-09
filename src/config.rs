@@ -172,6 +172,9 @@ pub struct Config {
     pub format_nama_output: String,
     #[serde(default)]
     pub file_absensi: String,
+    /// Folder file absensi terakhir; dialog "Pilih file absensi" dibuka di sini.
+    #[serde(default)]
+    pub folder_absensi: String,
     #[serde(default)]
     pub folder_output: String,
     pub grup: Vec<GrupJadwal>,
@@ -191,6 +194,7 @@ impl Default for Config {
             aturan: Aturan::default(),
             format_nama_output: "{profil} - Perhitungan Gaji {dari} to {sampai}.xlsx".into(),
             file_absensi: String::new(),
+            folder_absensi: String::new(),
             folder_output: String::new(),
             grup: vec![GrupJadwal::sabtu_off(), GrupJadwal::sabtu_on()],
             profil: vec![
@@ -206,10 +210,36 @@ impl Default for Config {
 impl Config {
     pub fn lupakan_file_kerja(&mut self) {
         self.file_absensi.clear();
+        self.folder_absensi.clear();
         self.folder_output.clear();
         for profil in &mut self.profil {
             profil.file.clear();
         }
+    }
+
+    /// Dipanggil saat program dibuka. File absensi tidak dipilih ulang (absensi baru tiap
+    /// periode), hanya foldernya yang diingat. File karyawan dan folder yang sudah tidak ada
+    /// (`ada` = false) dilupakan. Mengembalikan nama profil yang filenya dilupakan.
+    pub fn mulai_sesi(&mut self, ada: impl Fn(&Path, bool) -> bool) -> Vec<String> {
+        if let Some(folder) = Path::new(&self.file_absensi).parent() {
+            if !folder.as_os_str().is_empty() {
+                self.folder_absensi = folder.display().to_string();
+            }
+        }
+        self.file_absensi.clear();
+        for folder in [&mut self.folder_absensi, &mut self.folder_output] {
+            if !folder.is_empty() && !ada(Path::new(folder.as_str()), true) {
+                folder.clear();
+            }
+        }
+        let mut hilang = Vec::new();
+        for profil in &mut self.profil {
+            if !profil.file.is_empty() && !ada(Path::new(&profil.file), false) {
+                profil.file.clear();
+                hilang.push(profil.nama.clone());
+            }
+        }
+        hilang
     }
 
     pub fn path() -> PathBuf {
@@ -265,6 +295,7 @@ impl Config {
 #[serde(default)]
 pub struct FileKerja {
     pub file_absensi: String,
+    pub folder_absensi: String,
     pub folder_output: String,
     /// Nama profil → path file karyawan.
     pub profil: BTreeMap<String, String>,
@@ -274,6 +305,7 @@ impl FileKerja {
     pub fn dari(cfg: &Config) -> Self {
         Self {
             file_absensi: cfg.file_absensi.clone(),
+            folder_absensi: cfg.folder_absensi.clone(),
             folder_output: cfg.folder_output.clone(),
             profil: cfg
                 .profil
@@ -288,6 +320,9 @@ impl FileKerja {
     pub fn terapkan(&self, cfg: &mut Config, boleh: impl Fn(&Path, bool) -> bool) {
         if boleh(Path::new(&self.file_absensi), false) {
             cfg.file_absensi = self.file_absensi.clone();
+        }
+        if boleh(Path::new(&self.folder_absensi), true) {
+            cfg.folder_absensi = self.folder_absensi.clone();
         }
         if boleh(Path::new(&self.folder_output), true) {
             cfg.folder_output = self.folder_output.clone();
@@ -307,7 +342,13 @@ impl FileKerja {
             .ok()?
             .trim()
             .chars()
-            .map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { '_' } else { c })
+            .map(|c| {
+                if r#"<>:"/\|?*"#.contains(c) || c.is_control() {
+                    '_'
+                } else {
+                    c
+                }
+            })
             .collect();
         if user.is_empty() || user.chars().all(|c| c == '.') {
             return None;
@@ -335,6 +376,28 @@ impl FileKerja {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mulai_sesi_mengingat_folder_absensi_dan_melupakan_file_hilang() {
+        let mut cfg = Config {
+            file_absensi: r"C:\Absen\maret.csv".into(),
+            folder_output: r"C:\Hilang".into(),
+            ..Config::default()
+        };
+        cfg.profil[0].file = r"C:\Data\ada.xlsx".into();
+        cfg.profil[1].file = r"C:\Data\pindah.xlsx".into();
+
+        let hilang = cfg.mulai_sesi(|p, _| {
+            !p.to_string_lossy().contains("ilang") && !p.ends_with("pindah.xlsx")
+        });
+
+        assert!(cfg.file_absensi.is_empty());
+        assert_eq!(cfg.folder_absensi, r"C:\Absen");
+        assert!(cfg.folder_output.is_empty());
+        assert_eq!(cfg.profil[0].file, r"C:\Data\ada.xlsx");
+        assert!(cfg.profil[1].file.is_empty());
+        assert_eq!(hilang, vec![cfg.profil[1].nama.clone()]);
+    }
 
     #[test]
     fn file_kerja_hanya_menerapkan_path_yang_boleh() {
@@ -369,6 +432,7 @@ mod tests {
     fn melupakan_file_kerja() {
         let mut cfg = Config {
             file_absensi: "absensi.csv".into(),
+            folder_absensi: "Absen".into(),
             folder_output: "Hasil".into(),
             ..Config::default()
         };
@@ -377,6 +441,7 @@ mod tests {
         cfg.lupakan_file_kerja();
 
         assert!(cfg.file_absensi.is_empty());
+        assert!(cfg.folder_absensi.is_empty());
         assert!(cfg.folder_output.is_empty());
         assert!(cfg.profil.iter().all(|p| p.file.is_empty()));
     }

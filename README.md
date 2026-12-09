@@ -83,9 +83,16 @@ karyawan, dan folder hasil dari drive komputer pengguna, misalnya `\\tsclient\C`
 Hasil gaji masuk ke folder absensi secara bawaan. Hasil cetak slip masuk ke folder
 file perhitungan yang dipilih. Pilihan file dan folder diingat per pengguna
 Windows di `file-kerja\<nama pengguna>.toml` dalam folder program, jadi folder
-program harus bisa ditulis pengguna. Saat program dibuka, file yang sudah tidak ada
-di drive komputer pengguna diabaikan. Template slip tetap memakai file bawaan di
+program harus bisa ditulis pengguna. Template slip tetap memakai file bawaan di
 folder program pada server.
+
+### Saat program dibuka
+
+File absensi tidak dipilih otomatis karena absensi berganti tiap periode, tetapi
+dialog **Pilih file absensi** langsung terbuka di folder absensi terakhir. File
+karyawan dan folder hasil tetap terpilih dan dibaca ulang dari disk. Jika file atau
+folder itu sudah dipindah atau dihapus, pilihannya dihapus dan program meminta Anda
+memilih ulang. Ini berlaku di komputer biasa dan di RemoteApp.
 
 ## Pembaruan di Windows
 

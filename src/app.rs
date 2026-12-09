@@ -9,9 +9,7 @@ use chrono::{Local, NaiveDate};
 use eframe::egui::{self, Color32, RichText, Stroke, StrokeKind};
 
 use crate::calc::{InputGrup, Periode};
-use crate::config::{
-    Config, FileKerja, GrupJadwal, HadirHariLibur, JenisFile, Profil, NAMA_HARI,
-};
+use crate::config::{Config, FileKerja, GrupJadwal, HadirHariLibur, JenisFile, Profil, NAMA_HARI};
 use crate::input::{baca_absensi, baca_karyawan, normalisasi_nama, perlu_password, Absensi};
 use crate::proses::{format_rupiah, proses, Laporan, Permintaan, RingkasanFile};
 use crate::slip::buat_slip;
@@ -196,14 +194,18 @@ impl App {
         theme::setup(&cc.egui_ctx);
         let (mut cfg, err) = Config::load();
         let sesi_remote = sesi_remote();
+        let mut file_kerja = None;
         if sesi_remote {
             // Path di program-gaji.toml milik bersama; pakai file kerja milik pengguna ini.
             cfg.lupakan_file_kerja();
-            FileKerja::load().terapkan(&mut cfg, |p, folder| {
-                path_komputer_pengguna(p) && if folder { p.is_dir() } else { p.is_file() }
-            });
+            let simpanan = FileKerja::load();
+            simpanan.terapkan(&mut cfg, |p, _| path_komputer_pengguna(p));
+            file_kerja = Some(simpanan);
         }
-        let file_kerja = FileKerja::dari(&cfg);
+        let hilang = cfg.mulai_sesi(|p, folder| if folder { p.is_dir() } else { p.is_file() });
+        // RemoteApp: dibandingkan dengan isi file apa adanya, supaya versi yang sudah
+        // dibersihkan langsung disimpan pada frame pertama.
+        let file_kerja = file_kerja.unwrap_or_else(|| FileKerja::dari(&cfg));
         let (tx, rx) = channel();
         let tersimpan = sidik_pengaturan(&cfg);
         let mut app = Self {
@@ -243,11 +245,15 @@ impl App {
         if let Some(e) = err {
             app.catat(Level::Warn, e);
         }
-        if !app.cfg.file_absensi.is_empty() && Path::new(&app.cfg.file_absensi).exists() {
-            app.muat_absensi(&cc.egui_ctx);
-        } else {
-            app.cek_semua_file(&cc.egui_ctx);
+        for nama in hilang {
+            app.catat(
+                Level::Warn,
+                format!(
+                    "File karyawan {nama} tidak ditemukan lagi (dipindah/dihapus), pilih ulang."
+                ),
+            );
         }
+        app.cek_semua_file(&cc.egui_ctx);
         app
     }
 
@@ -256,6 +262,13 @@ impl App {
             level,
             format!("[{}] {}", Local::now().format("%H:%M:%S"), m.into()),
         ));
+    }
+
+    fn pilih_absensi(&mut self, path: &Path) {
+        self.cfg.file_absensi = path.display().to_string();
+        if let Some(folder) = path.parent() {
+            self.cfg.folder_absensi = folder.display().to_string();
+        }
     }
 
     /// RemoteApp: simpan file kerja ke profil pengguna begitu ada yang berubah.
@@ -268,7 +281,10 @@ impl App {
             return;
         }
         if let Err(e) = sekarang.save() {
-            self.catat(Level::Warn, format!("Pilihan file tidak bisa diingat: {e:#}"));
+            self.catat(
+                Level::Warn,
+                format!("Pilihan file tidak bisa diingat: {e:#}"),
+            );
         }
         self.file_kerja = sekarang;
     }
@@ -445,7 +461,7 @@ impl App {
                 .unwrap_or_default();
             let stem = kunci(&f.file_stem().unwrap_or_default().to_string_lossy());
             if ext == "csv" {
-                self.cfg.file_absensi = f.display().to_string();
+                self.pilih_absensi(&f);
                 self.muat_absensi(ctx);
                 dikenal.push(format!("absensi ← {}", nama_file(&self.cfg.file_absensi)));
             } else if ["xlsx", "xlsm", "xls"].contains(&ext.as_str()) {
@@ -734,14 +750,19 @@ impl App {
                 }
             }
             if pilih {
+                let awal = Path::new(&self.cfg.file_absensi)
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| PathBuf::from(&self.cfg.folder_absensi));
                 if let Some(p) = self
-                    .dialog_file_kerja(Path::new(&self.cfg.file_absensi).parent())
+                    .dialog_file_kerja(Some(&awal))
                     .set_title("Pilih file absensi")
                     .add_filter("CSV absensi", &["csv"])
                     .pick_file()
                     .filter(|p| self.terima_path_kerja(p))
                 {
-                    self.cfg.file_absensi = p.display().to_string();
+                    self.pilih_absensi(&p);
                     muat = true;
                 }
             }
@@ -1496,6 +1517,7 @@ impl App {
             if ui.button("Kembalikan semua ke default").clicked() {
                 let mut d = Config::default();
                 d.file_absensi = self.cfg.file_absensi.clone();
+                d.folder_absensi = self.cfg.folder_absensi.clone();
                 d.folder_output = self.cfg.folder_output.clone();
                 for p in d.profil.iter_mut() {
                     if let Some(lama) = self.cfg.profil.iter().find(|x| x.nama == p.nama) {
@@ -1696,6 +1718,7 @@ impl App {
         if let Ok(lama) = toml::from_str::<Config>(&self.tersimpan) {
             let simpan_path = (
                 self.cfg.file_absensi.clone(),
+                self.cfg.folder_absensi.clone(),
                 self.cfg.folder_output.clone(),
             );
             let files: HashMap<String, String> = self
@@ -1705,7 +1728,11 @@ impl App {
                 .map(|p| (p.nama.clone(), p.file.clone()))
                 .collect();
             self.cfg = lama;
-            (self.cfg.file_absensi, self.cfg.folder_output) = simpan_path;
+            (
+                self.cfg.file_absensi,
+                self.cfg.folder_absensi,
+                self.cfg.folder_output,
+            ) = simpan_path;
             for p in self.cfg.profil.iter_mut() {
                 if let Some(f) = files.get(&p.nama) {
                     p.file = f.clone();
@@ -2083,6 +2110,11 @@ impl eframe::App for App {
                 ACCENT,
             );
         }
+    }
+
+    /// Hanya ukuran/posisi jendela yang diingat eframe, bukan state tampilan egui.
+    fn persist_egui_memory(&self) -> bool {
+        false
     }
 
     fn on_exit(&mut self) {
