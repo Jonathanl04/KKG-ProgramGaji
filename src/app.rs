@@ -140,6 +140,26 @@ fn path_komputer_pengguna(path: &Path) -> bool {
     }
 }
 
+/// Path untuk ditampilkan: `\\tsclient\C\Hasil` → `C:\Hasil` (lokasi di komputer pengguna).
+fn tampil_path(path: &Path) -> String {
+    use std::path::{Component, Prefix};
+
+    let mut parts = path.components();
+    if let Some(Component::Prefix(prefix)) = parts.next() {
+        if let Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) = prefix.kind() {
+            let share = share.to_string_lossy();
+            let mut huruf = share.chars();
+            if let (Some(drive), None) = (huruf.next(), huruf.next()) {
+                if server.eq_ignore_ascii_case("tsclient") && drive.is_ascii_alphabetic() {
+                    let sisa: PathBuf = parts.filter(|c| *c != Component::RootDir).collect();
+                    return format!(r"{}:\{}", drive.to_ascii_uppercase(), sisa.display());
+                }
+            }
+        }
+    }
+    path.display().to_string()
+}
+
 /// Bagian konfigurasi yang dianggap "pengaturan" (tanpa path file yang sering berganti).
 fn sidik_pengaturan(c: &Config) -> String {
     let mut c = c.clone();
@@ -1027,7 +1047,7 @@ impl App {
         if let Some(h) = &self.hasil {
             ui.add_space(12.0);
             card(ui, |ui| {
-                ke_slip = tampil_hasil(ui, h);
+                ke_slip = tampil_hasil(ui, h, self.sesi_remote);
             });
         }
         if ke_slip {
@@ -1106,15 +1126,18 @@ impl App {
                             ui.label(format!(
                                 "{} ({n} slip)",
                                 out.file_name().unwrap_or_default().to_string_lossy()
-                            ));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.button("Buka").clicked() {
-                                        buka(out);
-                                    }
-                                },
-                            );
+                            ))
+                            .on_hover_text(tampil_path(out));
+                            if !self.sesi_remote {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.button("Buka").clicked() {
+                                            buka(out);
+                                        }
+                                    },
+                                );
+                            }
                         }
                         Err(e) => {
                             ui.label(RichText::new("✖").color(ERR));
@@ -1438,7 +1461,7 @@ impl App {
             let path = Config::path();
             ui.horizontal(|ui| {
                 ui.label(muted(format!("File pengaturan: {}", path.display())));
-                if ui.small_button("Buka folder").clicked() {
+                if !self.sesi_remote && ui.small_button("Buka folder").clicked() {
                     if let Some(d) = path.parent() {
                         buka(d);
                     }
@@ -1521,7 +1544,7 @@ impl App {
                     let teks = if folder.as_os_str().is_empty() {
                         "-".to_string()
                     } else {
-                        singkat(&folder.display().to_string(), 42)
+                        singkat(&tampil_path(&folder), 42)
                     };
                     ui.label(muted("Hasil disimpan ke:"));
                     ui.label(RichText::new(teks).size(13.0))
@@ -1683,7 +1706,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.set_width(620.0);
-                ke_slip = tampil_hasil(ui, h);
+                ke_slip = tampil_hasil(ui, h, self.sesi_remote);
                 ui.add_space(8.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
@@ -1828,7 +1851,7 @@ impl App {
 }
 
 /// Isi ringkasan hasil proses. Mengembalikan true jika tombol "Cetak slip" diklik.
-fn tampil_hasil(ui: &mut egui::Ui, h: &HasilProses) -> bool {
+fn tampil_hasil(ui: &mut egui::Ui, h: &HasilProses, sesi_remote: bool) -> bool {
     let mut ke_slip = false;
     ui.horizontal(|ui| {
         ui.label(RichText::new("✔").color(OK).size(22.0));
@@ -1842,7 +1865,7 @@ fn tampil_hasil(ui: &mut egui::Ui, h: &HasilProses) -> bool {
             ui.label(muted(format!(
                 "{} file di {}",
                 h.ringkasan.len(),
-                singkat(&h.folder.display().to_string(), 70)
+                singkat(&tampil_path(&h.folder), 70)
             )));
         });
     });
@@ -1889,15 +1912,17 @@ fn tampil_hasil(ui: &mut egui::Ui, h: &HasilProses) -> bool {
                             );
                         }
                     });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button("Buka")
-                            .on_hover_text(r.path.display().to_string())
-                            .clicked()
-                        {
-                            buka(&r.path);
-                        }
-                    });
+                    if !sesi_remote {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .button("Buka")
+                                .on_hover_text(r.path.display().to_string())
+                                .clicked()
+                            {
+                                buka(&r.path);
+                            }
+                        });
+                    }
                 });
             },
         );
@@ -1907,7 +1932,7 @@ fn tampil_hasil(ui: &mut egui::Ui, h: &HasilProses) -> bool {
     }
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        if ui.button("📂  Buka folder").clicked() {
+        if !sesi_remote && ui.button("📂  Buka folder").clicked() {
             buka(&h.folder);
         }
         if ui.button("🖨  Lanjut cetak slip").clicked() {
@@ -2061,6 +2086,19 @@ mod tests {
             "Hasil",
         ] {
             assert!(!path_komputer_pengguna(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn path_tsclient_ditampilkan_sebagai_drive_lokal() {
+        for (path, tampil) in [
+            (r"\\tsclient\C\Hasil\gaji.xlsx", r"C:\Hasil\gaji.xlsx"),
+            (r"\\TSCLIENT\d\", r"D:\"),
+            (r"\\?\UNC\tsclient\E\Gaji", r"E:\Gaji"),
+            (r"\\server\Payroll", r"\\server\Payroll"),
+            (r"C:\Hasil", r"C:\Hasil"),
+        ] {
+            assert_eq!(tampil_path(Path::new(path)), tampil, "{path}");
         }
     }
 }
