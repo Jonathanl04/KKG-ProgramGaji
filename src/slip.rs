@@ -44,6 +44,20 @@ fn fmt_jam(v: f64) -> String {
     }
 }
 
+/// File hasil dibuka dari atas (A1), apa pun posisi gulir/sel aktif saat template disimpan.
+fn tampilan_ke_awal(sheet: &mut umya_spreadsheet::Worksheet) {
+    sheet.set_active_cell("A1");
+    for view in sheet.get_sheet_views_mut().get_sheet_view_list_mut().iter_mut() {
+        view.set_top_left_cell("A1");
+        for sel in view.get_selection_mut().iter_mut() {
+            let mut a1 = umya_spreadsheet::Coordinate::default();
+            a1.set_coordinate("A1");
+            sel.set_active_cell(a1);
+            sel.get_sequence_of_references_mut().set_sqref("A1");
+        }
+    }
+}
+
 pub fn buat_slip(
     file_gaji: &Path,
     template: &Path,
@@ -161,10 +175,38 @@ pub fn buat_slip(
         ));
     }
 
+    tampilan_ke_awal(sheet);
+
     let stem = file_gaji.file_stem().unwrap_or_default().to_string_lossy();
     let out = folder_output.join(format!("{stem} - Print.xlsx"));
     umya_spreadsheet::writer::xlsx::write(&book, &out)
         .map_err(|e| anyhow!("{e:?}"))
         .with_context(|| format!("menyimpan {} (file sedang dibuka?)", out.display()))?;
     Ok((out, n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slip_dibuka_dari_a1_walau_template_tergulir() {
+        let template = Path::new(env!("CARGO_MANIFEST_DIR")).join(crate::config::TEMPLATE_SLIP);
+        let mut book = umya_spreadsheet::reader::xlsx::read(&template).unwrap();
+        tampilan_ke_awal(book.get_sheet_mut(&0).unwrap());
+        let dir = std::env::temp_dir().join(format!("slip-a1-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("slip.xlsx");
+        umya_spreadsheet::writer::xlsx::write(&book, &out).unwrap();
+
+        let book = umya_spreadsheet::reader::xlsx::read(&out).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let sheet = book.get_sheet(&0).unwrap();
+        for view in sheet.get_sheets_views().get_sheet_view_list() {
+            assert!(matches!(view.get_top_left_cell(), "" | "A1"));
+            for sel in view.get_selection() {
+                assert_eq!(sel.get_active_cell().unwrap().to_string(), "A1");
+            }
+        }
+    }
 }
