@@ -88,6 +88,8 @@ pub struct App {
     slip_hasil: Vec<(PathBuf, Result<(PathBuf, usize), String>)>,
     tersimpan: String,
     status_simpan: Option<(Level, String)>,
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    update: crate::update_ui::Update,
 }
 
 const FMT_TGL: &str = "%d/%m/%Y";
@@ -152,7 +154,10 @@ fn kunci(s: &str) -> String {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        #[cfg(all(windows, target_arch = "x86_64"))] can_update: bool,
+    ) -> Self {
         theme::setup(&cc.egui_ctx);
         let (cfg, err) = Config::load();
         let (tx, rx) = channel();
@@ -186,6 +191,8 @@ impl App {
             slip_hasil: Vec::new(),
             tersimpan,
             status_simpan: None,
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            update: crate::update_ui::Update::new(&cc.egui_ctx, can_update),
         };
         if let Some(e) = err {
             app.catat(Level::Warn, e);
@@ -1407,6 +1414,16 @@ impl App {
                 self.cfg = d;
             }
         });
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        {
+            ui.add_space(10.0);
+            self.update.card(
+                ui,
+                self.sedang_proses || self.sedang_slip,
+                sidik_pengaturan(&self.cfg) != self.tersimpan,
+                self.hasil.is_some(),
+            );
+        }
         ui.add_space(20.0);
     }
 
@@ -1685,6 +1702,10 @@ impl App {
                     .size(12.0)
                     .color(Color32::from_rgb(0x64, 0x74, 0x8B)),
             );
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            if self.update.sidebar(ui) {
+                self.halaman = Halaman::Pengaturan;
+            }
         });
     }
 
@@ -1833,6 +1854,11 @@ impl eframe::App for App {
         self.terima_pesan();
         let ctx = ui.ctx().clone();
 
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        if self.update.poll(&ctx) {
+            return;
+        }
+
         // Drag & drop file
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
@@ -1914,6 +1940,8 @@ impl eframe::App for App {
             });
 
         self.ui_modal_hasil(&ctx);
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        self.update.modal(&ctx);
 
         if hovering {
             let rect = ctx.content_rect();

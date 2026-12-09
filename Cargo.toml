@@ -1,6 +1,6 @@
 [package]
 name = "program-gaji"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Program penghitungan gaji karyawan KKG (UI)"
 
@@ -16,6 +16,15 @@ chrono = { version = "0.4", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 anyhow = "1"
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+semver = "1"
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [profile.release]
 opt-level = 3

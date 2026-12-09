@@ -75,6 +75,20 @@ cargo test                 # unit test
 ```
 Untuk distribusi, salin `program-gaji.exe` dan folder `Setting/` ke folder yang sama.
 
+## Pembaruan di Windows
+
+Program mengecek rilis GitHub saat dibuka. Jika ada versi baru, buka **Pengaturan →
+Pembaruan program**, lalu klik **Perbarui & mulai ulang**. Folder program harus
+bisa ditulis oleh akun yang menjalankan aplikasi. Tutup Program Gaji di sesi lain
+jika beberapa pengguna memakai instalasi yang sama. Di RemoteApp, biarkan jendela
+**Memperbarui Program Gaji** terbuka sampai jendela versi baru muncul.
+
+Untuk menerbitkan versi baru, samakan versi `Cargo.toml` dengan tag rilis (mis. `v0.1.1`).
+Buat `Program-Gaji-KKG-v0.1.1-windows-x64.zip` dengan `program-gaji.exe` di akar ZIP
+dan folder `Setting/` untuk instalasi baru, lalu unggah ZIP ke rilis GitHub. Saat
+memperbarui, program hanya mengganti executable. Pasang versi pertama yang memiliki
+fitur pembaruan secara manual pada instalasi lama.
+
 Uji end-to-end dengan file asli (tidak disimpan di git):
 ```
 GAJI_SAMPLE_DIR=C:\path\ProgramGaji GAJI_OUT_DIR=C:\temp\out GAJI_PASSWORD=*** cargo test e2e -- --ignored --nocapture
