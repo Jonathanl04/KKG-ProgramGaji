@@ -44,9 +44,14 @@ fn main() -> eframe::Result {
         }
     };
 
+    let icon = std::sync::Arc::new(
+        eframe::icon_data::from_png_bytes(include_bytes!("../assets/program-gaji-kkg-icon.png"))
+            .expect("Logo program harus berupa PNG yang valid"),
+    );
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Program Gaji KKG")
+            .with_icon(icon.clone())
             .with_inner_size([1180.0, 860.0])
             .with_min_inner_size([900.0, 600.0]),
         ..Default::default()
@@ -54,9 +59,10 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Program Gaji KKG",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             Ok(Box::new(app::App::new(
                 cc,
+                &icon,
                 #[cfg(all(windows, target_arch = "x86_64"))]
                 install_lock.is_some(),
             )))

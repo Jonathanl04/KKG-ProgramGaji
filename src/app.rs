@@ -61,6 +61,7 @@ struct HasilProses {
 
 pub struct App {
     cfg: Config,
+    logo: egui::TextureHandle,
     sesi_remote: bool,
     halaman: Halaman,
     password: String,
@@ -189,9 +190,18 @@ fn kunci(s: &str) -> String {
 impl App {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
+        icon: &egui::IconData,
         #[cfg(all(windows, target_arch = "x86_64"))] can_update: bool,
     ) -> Self {
         theme::setup(&cc.egui_ctx);
+        let logo = cc.egui_ctx.load_texture(
+            "logo-program-gaji",
+            egui::ColorImage::from_rgba_unmultiplied(
+                [icon.width as usize, icon.height as usize],
+                &icon.rgba,
+            ),
+            egui::TextureOptions::LINEAR,
+        );
         let (mut cfg, err) = Config::load();
         let sesi_remote = sesi_remote();
         let mut file_kerja = None;
@@ -210,6 +220,7 @@ impl App {
         let tersimpan = sidik_pengaturan(&cfg);
         let mut app = Self {
             cfg,
+            logo,
             sesi_remote,
             halaman: Halaman::Hitung,
             password: String::new(),
@@ -1801,17 +1812,22 @@ impl App {
 
     fn ui_sidebar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(18.0);
-        ui.label(
-            RichText::new("Program Gaji")
-                .family(semibold())
-                .size(20.0)
-                .color(Color32::WHITE),
-        );
-        ui.label(
-            RichText::new("KKG")
-                .size(13.0)
-                .color(Color32::from_rgb(0x94, 0xA3, 0xB8)),
-        );
+        ui.horizontal(|ui| {
+            ui.image((self.logo.id(), egui::vec2(52.0, 52.0)));
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Program Gaji")
+                        .family(semibold())
+                        .size(17.0)
+                        .color(Color32::WHITE),
+                );
+                ui.label(
+                    RichText::new("KKG")
+                        .size(13.0)
+                        .color(Color32::from_rgb(0x94, 0xA3, 0xB8)),
+                );
+            });
+        });
         ui.add_space(22.0);
         let berubah = sidik_pengaturan(&self.cfg) != self.tersimpan;
         for (h, ikon, teks) in [
