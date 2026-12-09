@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 pub const CONFIG_FILE: &str = "program-gaji.toml";
+pub const TEMPLATE_SLIP: &str = "Setting/Print - Master.xlsx";
 
 pub const NAMA_HARI: [&str; 7] = [
     "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu",
@@ -160,8 +161,6 @@ pub struct Config {
     pub aturan: Aturan,
     /// Template nama file output. Placeholder: {profil} {dari} {sampai} {bulan}
     pub format_nama_output: String,
-    /// Template slip gaji (Print - Master.xlsx).
-    pub template_slip: String,
     #[serde(default)]
     pub file_absensi: String,
     #[serde(default)]
@@ -182,7 +181,6 @@ impl Default for Config {
         Self {
             aturan: Aturan::default(),
             format_nama_output: "{profil} - Perhitungan Gaji {dari} to {sampai}.xlsx".into(),
-            template_slip: "Setting/Print - Master.xlsx".into(),
             file_absensi: String::new(),
             folder_output: String::new(),
             grup: vec![GrupJadwal::sabtu_off(), GrupJadwal::sabtu_on()],
@@ -197,6 +195,14 @@ impl Default for Config {
 }
 
 impl Config {
+    pub fn lupakan_file_kerja(&mut self) {
+        self.file_absensi.clear();
+        self.folder_output.clear();
+        for profil in &mut self.profil {
+            profil.file.clear();
+        }
+    }
+
     pub fn path() -> PathBuf {
         let dir = std::env::current_exe()
             .ok()
@@ -234,11 +240,8 @@ impl Config {
     }
 
     /// Path template slip; relatif terhadap folder .exe jika bukan path absolut.
-    pub fn template_slip_path(&self) -> PathBuf {
-        let p = PathBuf::from(&self.template_slip);
-        if p.is_absolute() {
-            return p;
-        }
+    pub fn template_slip_path() -> PathBuf {
+        let p = PathBuf::from(TEMPLATE_SLIP);
         let exe_dir = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(Path::to_path_buf))
@@ -262,5 +265,21 @@ mod tests {
         let s = toml::to_string_pretty(&c).unwrap();
         let c2: Config = toml::from_str(&s).unwrap();
         assert_eq!(c2.profil.len(), 4);
+    }
+
+    #[test]
+    fn melupakan_file_kerja() {
+        let mut cfg = Config {
+            file_absensi: "absensi.csv".into(),
+            folder_output: "Hasil".into(),
+            ..Config::default()
+        };
+        cfg.profil[0].file = "karyawan.xlsx".into();
+
+        cfg.lupakan_file_kerja();
+
+        assert!(cfg.file_absensi.is_empty());
+        assert!(cfg.folder_output.is_empty());
+        assert!(cfg.profil.iter().all(|p| p.file.is_empty()));
     }
 }

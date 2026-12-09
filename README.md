@@ -39,7 +39,8 @@ Menu ada di kiri; tombol utama tiap halaman ada di bar bawah.
    - Tip: file bisa **diseret ke jendela**. CSV dianggap absensi; Excel dikenali dari nama file
      (mis. `SABTU OFF-CASH.xlsx` masuk ke SABTU OFF-CASH).
 2. **Cetak Slip**: file CASH dari proses terakhir otomatis masuk daftar. Isi Ijin/Sakit/Alpha di Excel dulu
-   jika perlu, lalu klik **Buat slip**. Template: `Setting/Print - Master.xlsx`.
+   jika perlu, lalu klik **Buat slip**. Program memakai template bawaan
+   `Setting/Print - Master.xlsx`.
 3. **Pengaturan**: grup jadwal (hari kerja, perlakuan hadir di hari libur, lembur libur, pembagi gaji pokok),
    daftar file/profil, dan aturan umum. Bar bawah menandai perubahan yang belum disimpan
    (*Simpan* / *Batalkan*). Disimpan di `program-gaji.toml` di samping `.exe`.
@@ -75,6 +76,15 @@ cargo test                 # unit test
 ```
 Untuk distribusi, salin `program-gaji.exe` dan folder `Setting/` ke folder yang sama.
 
+### File di RemoteApp
+
+Aktifkan pengalihan drive pada koneksi RemoteApp. Pilih file absensi, file
+karyawan, dan folder hasil dari drive komputer pengguna, misalnya `\\tsclient\C`.
+Hasil gaji masuk ke folder absensi secara bawaan. Hasil cetak slip masuk ke folder
+file perhitungan yang dipilih. Pilihan file dan folder hanya berlaku sampai
+program ditutup. Template slip tetap memakai file bawaan di folder program pada
+server.
+
 ## Pembaruan di Windows
 
 Program mengecek rilis GitHub saat dibuka. Jika ada versi baru, buka **Pengaturan →
@@ -85,9 +95,10 @@ jika beberapa pengguna memakai instalasi yang sama. Di RemoteApp, biarkan jendel
 
 Untuk menerbitkan versi baru, samakan versi `Cargo.toml` dengan tag rilis (mis. `v0.1.1`).
 Buat `Program-Gaji-KKG-v0.1.1-windows-x64.zip` dengan `program-gaji.exe` di akar ZIP
-dan folder `Setting/` untuk instalasi baru, lalu unggah ZIP ke rilis GitHub. Saat
-memperbarui, program hanya mengganti executable. Pasang versi pertama yang memiliki
-fitur pembaruan secara manual pada instalasi lama.
+dan `Setting/Print - Master.xlsx`, lalu unggah ZIP ke rilis GitHub. Saat memperbarui,
+program mengganti executable dan template bawaan. Jika masih memakai v0.1.1 atau
+lebih lama, salin juga template dari ZIP saat memasang versi ini. Pembaru di v0.1.1
+hanya mengganti executable.
 
 Uji end-to-end dengan file asli (tidak disimpan di git):
 ```

@@ -61,6 +61,7 @@ struct HasilProses {
 
 pub struct App {
     cfg: Config,
+    sesi_remote: bool,
     halaman: Halaman,
     password: String,
     lihat_password: bool,
@@ -115,24 +116,34 @@ fn nama_file(p: &str) -> String {
         .unwrap_or_else(|| p.to_string())
 }
 
-fn pilih_file(judul: &str, nama_filter: &str, ext: &[&str], awal: &str) -> Option<PathBuf> {
-    let mut d = rfd::FileDialog::new()
-        .set_title(judul)
-        .add_filter(nama_filter, ext);
-    if let Some(dir) = Path::new(awal).parent().filter(|p| p.is_dir()) {
-        d = d.set_directory(dir);
+fn sesi_remote() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
+        return unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 };
     }
-    d.pick_file()
+    #[cfg(not(windows))]
+    false
+}
+
+fn path_komputer_pengguna(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _) => {
+                server.eq_ignore_ascii_case("tsclient")
+            }
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// Bagian konfigurasi yang dianggap "pengaturan" (tanpa path file yang sering berganti).
 fn sidik_pengaturan(c: &Config) -> String {
     let mut c = c.clone();
-    c.file_absensi.clear();
-    c.folder_output.clear();
-    for p in c.profil.iter_mut() {
-        p.file.clear();
-    }
+    c.lupakan_file_kerja();
     toml::to_string(&c).unwrap_or_default()
 }
 
@@ -159,11 +170,16 @@ impl App {
         #[cfg(all(windows, target_arch = "x86_64"))] can_update: bool,
     ) -> Self {
         theme::setup(&cc.egui_ctx);
-        let (cfg, err) = Config::load();
+        let (mut cfg, err) = Config::load();
+        let sesi_remote = sesi_remote();
+        if sesi_remote {
+            cfg.lupakan_file_kerja();
+        }
         let (tx, rx) = channel();
         let tersimpan = sidik_pengaturan(&cfg);
         let mut app = Self {
             cfg,
+            sesi_remote,
             halaman: Halaman::Hitung,
             password: String::new(),
             lihat_password: false,
@@ -210,6 +226,34 @@ impl App {
             level,
             format!("[{}] {}", Local::now().format("%H:%M:%S"), m.into()),
         ));
+    }
+
+    fn dialog_file_kerja(&self, awal: Option<&Path>) -> rfd::FileDialog {
+        let dir = awal
+            .filter(|p| (!self.sesi_remote || path_komputer_pengguna(p)) && p.is_dir())
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                if !self.sesi_remote {
+                    return None;
+                }
+                (b'C'..=b'Z')
+                    .chain(b'A'..=b'B')
+                    .map(|drive| PathBuf::from(format!(r"\\tsclient\{}\", char::from(drive))))
+                    .find(|p| p.is_dir())
+            });
+        let dialog = rfd::FileDialog::new();
+        match dir {
+            Some(dir) => dialog.set_directory(dir),
+            None => dialog,
+        }
+    }
+
+    fn terima_path_kerja(&mut self, path: &Path) -> bool {
+        if self.sesi_remote && !path_komputer_pengguna(path) {
+            self.catat(Level::Warn, "Pilih file atau folder dari drive komputer Anda (\\\\tsclient). Pastikan pengalihan drive RemoteApp aktif.");
+            return false;
+        }
+        true
     }
 
     fn periode(&self) -> Option<Periode> {
@@ -347,6 +391,9 @@ impl App {
     fn terima_drop(&mut self, ctx: &egui::Context, files: Vec<PathBuf>) {
         let mut dikenal = Vec::new();
         for f in files {
+            if !self.terima_path_kerja(&f) {
+                continue;
+            }
             let ext = f
                 .extension()
                 .map(|e| e.to_string_lossy().to_lowercase())
@@ -482,7 +529,7 @@ impl App {
             .filter(|(c, _)| *c)
             .map(|(_, p)| p.clone())
             .collect();
-        let tpl = self.cfg.template_slip_path();
+        let tpl = Config::template_slip_path();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.sedang_slip = true;
@@ -546,7 +593,9 @@ impl App {
                             });
                             self.catat(Level::Ok, format!("Selesai: {} file dibuat", l.file.len()));
                             self.tampil_hasil = true;
-                            let _ = self.cfg.save();
+                            if !self.sesi_remote {
+                                let _ = self.cfg.save();
+                            }
                         }
                         Err(e) => {
                             self.catat(Level::Err, format!("Gagal: {e}"));
@@ -566,7 +615,9 @@ impl App {
                         }
                     }
                     self.slip_hasil = h;
-                    let _ = self.cfg.save();
+                    if !self.sesi_remote {
+                        let _ = self.cfg.save();
+                    }
                 }
             }
         }
@@ -577,6 +628,11 @@ impl App {
     fn ui_hitung(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         ui.heading("Hitung Gaji");
+        if self.sesi_remote {
+            ui.label(muted(
+                "Pilih file dan folder hasil dari drive komputer Anda di RemoteApp.",
+            ));
+        }
         ui.label(muted("Lengkapi langkah 1–3, lalu klik Proses di bawah. Tip: file CSV / Excel bisa langsung diseret ke jendela ini."));
         ui.add_space(10.0);
 
@@ -633,12 +689,13 @@ impl App {
                 }
             }
             if pilih {
-                if let Some(p) = pilih_file(
-                    "Pilih file absensi",
-                    "CSV absensi",
-                    &["csv"],
-                    &self.cfg.file_absensi,
-                ) {
+                if let Some(p) = self
+                    .dialog_file_kerja(Path::new(&self.cfg.file_absensi).parent())
+                    .set_title("Pilih file absensi")
+                    .add_filter("CSV absensi", &["csv"])
+                    .pick_file()
+                    .filter(|p| self.terima_path_kerja(p))
+                {
                     self.cfg.file_absensi = p.display().to_string();
                     muat = true;
                 }
@@ -952,12 +1009,13 @@ impl App {
             }
             if let Some(i) = pilih {
                 let p = &self.cfg.profil[i];
-                if let Some(f) = pilih_file(
-                    &format!("Pilih file {}", p.nama),
-                    "Excel",
-                    &["xlsx", "xlsm", "xls"],
-                    &p.file,
-                ) {
+                if let Some(f) = self
+                    .dialog_file_kerja(Path::new(&p.file).parent())
+                    .set_title(format!("Pilih file {}", p.nama))
+                    .add_filter("Excel", &["xlsx", "xlsm", "xls"])
+                    .pick_file()
+                    .filter(|p| self.terima_path_kerja(p))
+                {
                     self.set_file_profil(&ctx, i, f);
                 }
             }
@@ -1016,36 +1074,21 @@ impl App {
             }
             ui.horizontal(|ui| {
                 if ui.button("+ Tambah file…").clicked() {
-                    if let Some(v) = rfd::FileDialog::new()
+                    let awal = self
+                        .sesi_remote
+                        .then(|| self.slip_files.last())
+                        .flatten()
+                        .and_then(|(_, p)| p.parent());
+                    if let Some(v) = self
+                        .dialog_file_kerja(awal)
                         .add_filter("Excel", &["xlsx"])
                         .pick_files()
                     {
-                        self.slip_files.extend(v.into_iter().map(|p| (true, p)));
-                    }
-                }
-            });
-        });
-        ui.add_space(12.0);
-
-        card(ui, |ui| {
-            section_title(ui, "Template slip", "Format slip (3 slip per baris).");
-            let tpl = self.cfg.template_slip_path();
-            ui.horizontal(|ui| {
-                if tpl.exists() {
-                    chip(ui, "✔ ditemukan", OK, OK_BG);
-                } else {
-                    chip(ui, "✖ tidak ditemukan", ERR, ERR_BG);
-                }
-                ui.label(nama_file(&self.cfg.template_slip))
-                    .on_hover_text(tpl.display().to_string());
-                if ui.button("Ganti…").clicked() {
-                    if let Some(p) = pilih_file(
-                        "Pilih template slip",
-                        "Excel",
-                        &["xlsx"],
-                        &self.cfg.template_slip,
-                    ) {
-                        self.cfg.template_slip = p.display().to_string();
+                        for path in v {
+                            if self.terima_path_kerja(&path) {
+                                self.slip_files.push((true, path));
+                            }
+                        }
                     }
                 }
             });
@@ -1414,6 +1457,19 @@ impl App {
                 self.cfg = d;
             }
         });
+        ui.add_space(10.0);
+        card(ui, |ui| {
+            section_title(ui, "Template slip", "Format slip (3 slip per baris).");
+            let template = Config::template_slip_path();
+            ui.horizontal(|ui| {
+                if template.exists() {
+                    chip(ui, "✔ ditemukan", OK, OK_BG);
+                } else {
+                    chip(ui, "✖ tidak ditemukan", ERR, ERR_BG);
+                }
+                ui.label(nama_file(crate::config::TEMPLATE_SLIP));
+            });
+        });
         #[cfg(all(windows, target_arch = "x86_64"))]
         {
             ui.add_space(10.0);
@@ -1471,7 +1527,12 @@ impl App {
                     ui.label(RichText::new(teks).size(13.0))
                         .on_hover_text("Kosongkan untuk memakai folder file absensi");
                     if ui.small_button("Ganti…").clicked() {
-                        if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                        if let Some(d) = self
+                            .dialog_file_kerja(self.sesi_remote.then_some(folder.as_path()))
+                            .set_title("Pilih folder hasil")
+                            .pick_folder()
+                            .filter(|p| self.terima_path_kerja(p))
+                        {
                             self.cfg.folder_output = d.display().to_string();
                         }
                     }
@@ -1508,11 +1569,11 @@ impl App {
     fn ui_aksi_slip(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let n = self.slip_files.iter().filter(|(c, _)| *c).count();
-        let ada_tpl = self.cfg.template_slip_path().exists();
+        let ada_tpl = Config::template_slip_path().exists();
         ui.horizontal(|ui| {
             if !ada_tpl {
                 ui.label(
-                    RichText::new("⚠ Template slip tidak ditemukan")
+                    RichText::new("⚠ Template slip tidak ditemukan. Hubungi admin.")
                         .color(WARN)
                         .family(semibold()),
                 );
@@ -1643,7 +1704,14 @@ impl App {
     }
 
     fn simpan(&mut self) {
-        self.status_simpan = Some(match self.cfg.save() {
+        let hasil = if self.sesi_remote {
+            let mut cfg = self.cfg.clone();
+            cfg.lupakan_file_kerja();
+            cfg.save()
+        } else {
+            self.cfg.save()
+        };
+        self.status_simpan = Some(match hasil {
             Ok(p) => {
                 self.tersimpan = sidik_pengaturan(&self.cfg);
                 (Level::Ok, format!("Tersimpan ({})", p.display()))
@@ -1967,6 +2035,32 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        let _ = self.cfg.save();
+        if !self.sesi_remote {
+            let _ = self.cfg.save();
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_kerja_remote_hanya_menerima_drive_klien() {
+        for path in [
+            r"\\tsclient\C\",
+            r"\\TSCLIENT\D\Hasil",
+            r"\\?\UNC\tsclient\C\absensi.csv",
+        ] {
+            assert!(path_komputer_pengguna(Path::new(path)), "{path}");
+        }
+        for path in [
+            r"C:\Hasil",
+            r"\\server\Payroll\Hasil",
+            r"\\tsclient-lain\C\Hasil",
+            "Hasil",
+        ] {
+            assert!(!path_komputer_pengguna(Path::new(path)), "{path}");
+        }
     }
 }

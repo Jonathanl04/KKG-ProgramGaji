@@ -22,12 +22,14 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible},
 };
 
-use crate::theme;
+use crate::{config::TEMPLATE_SLIP, theme};
 
 const REPO: &str = "Jonathanl04/KKG-ProgramGaji";
 const EXE: &str = "program-gaji.exe";
 const PENDING_EXE: &str = "versi-baru.exe";
 const BACKUP_EXE: &str = "versi-lama.exe";
+const PENDING_TEMPLATE: &str = "template-baru.xlsx";
+const BACKUP_TEMPLATE: &str = "template-lama.xlsx";
 const HELPER_EXE: &str = "pembaruan.exe";
 const STAGE_PREFIX: &str = ".pembaruan-gaji-";
 const READY: &str = "siap";
@@ -175,21 +177,22 @@ fn verify_and_extract(mut zip: File, folder: &Path, expected: &str) -> Result<()
         "SHA-256 unduhan tidak cocok"
     );
     let mut archive = zip::ZipArchive::new(zip).context("Paket ZIP tidak valid")?;
-    let mut exe = archive
-        .by_name(EXE)
-        .context("Executable tidak ditemukan di paket")?;
-    let size = exe.size();
-    ensure!(
-        exe.is_file() && (1..=MAX_SIZE).contains(&size),
-        "Executable di paket tidak valid"
-    );
-    // Hanya executable yang dipasang. Konfigurasi dan template lokal tetap dipakai.
-    let mut out = File::create(folder.join(PENDING_EXE))?;
-    ensure!(
-        io::copy(&mut exe.by_ref().take(size + 1), &mut out)? == size,
-        "Ukuran executable tidak cocok"
-    );
-    out.sync_all()?;
+    for (name, staged) in [(EXE, PENDING_EXE), (TEMPLATE_SLIP, PENDING_TEMPLATE)] {
+        let mut file = archive
+            .by_name(name)
+            .with_context(|| format!("{name} tidak ditemukan di paket"))?;
+        let size = file.size();
+        ensure!(
+            file.is_file() && (1..=MAX_SIZE).contains(&size),
+            "{name} di paket tidak valid"
+        );
+        let mut out = File::create(folder.join(staged))?;
+        ensure!(
+            io::copy(&mut file.by_ref().take(size + 1), &mut out)? == size,
+            "Ukuran {name} tidak cocok"
+        );
+        out.sync_all()?;
+    }
     Ok(())
 }
 
@@ -303,6 +306,40 @@ enum Progress {
     Error(String),
 }
 
+fn restore_template(stage: &Path, template: &Path) -> io::Result<()> {
+    let backup = stage.join(BACKUP_TEMPLATE);
+    if backup.try_exists()? {
+        fs::rename(backup, template)
+    } else {
+        fs::remove_file(template)
+    }
+}
+
+fn replace_files(
+    stage: &Path,
+    target: &Path,
+    template: &Path,
+    safe_to_clean: &mut bool,
+) -> Result<()> {
+    fs::copy(target, stage.join(BACKUP_EXE)).context("Cadangan executable gagal dibuat")?;
+    if let Some(folder) = template.parent() {
+        fs::create_dir_all(folder).context("Folder template tidak bisa dibuat")?;
+    }
+    if template.try_exists()? {
+        fs::copy(template, stage.join(BACKUP_TEMPLATE))
+            .context("Cadangan template gagal dibuat")?;
+    }
+    fs::rename(stage.join(PENDING_TEMPLATE), template).context("Template tidak bisa diganti")?;
+    if let Err(error) = fs::rename(stage.join(PENDING_EXE), target) {
+        if let Err(restore) = restore_template(stage, template) {
+            *safe_to_clean = false;
+            bail!("Executable tidak bisa diganti: {error}. Template gagal dipulihkan: {restore}. Cadangan: {}", stage.display());
+        }
+        return Err(error).context("Executable tidak bisa diganti");
+    }
+    Ok(())
+}
+
 fn install(
     parent: OwnedHandle,
     stage: &Path,
@@ -322,11 +359,13 @@ fn install(
         wait_for_exit(&parent, START_TIMEOUT),
         "Program lama belum ditutup"
     );
-    step(0.50, "Mengganti file program…");
+    step(0.50, "Mengganti program dan template…");
 
     let folder = target.parent().context("Folder program tidak ditemukan")?;
+    let template = folder.join(TEMPLATE_SLIP);
     let backup = stage.join(BACKUP_EXE);
-    let replace = || -> Result<()> {
+    let mut safe_to_clean = true;
+    let replaced = (|| -> Result<()> {
         let lock = instance_lock(folder).context("Folder program tidak bisa ditulis")?;
         lock.try_lock()
             .context("Program Gaji masih terbuka di sesi lain")?;
@@ -340,13 +379,15 @@ fn install(
             same(target)? == same(&stage.join(HELPER_EXE))?,
             "Versi terpasang sudah berubah di sesi lain"
         );
-        fs::copy(target, &backup).context("Cadangan executable gagal dibuat")?;
-        fs::rename(stage.join(PENDING_EXE), target).context("Executable tidak bisa diganti")?;
-        Ok(())
-    };
-    let replaced = replace();
+        replace_files(stage, target, &template, &mut safe_to_clean)
+    })();
     if let Err(err) = replaced {
-        return match restart(target, stage) {
+        let reopened = if safe_to_clean {
+            restart(target, stage)
+        } else {
+            Command::new(target).spawn()
+        };
+        return match reopened {
             Ok(_) => Err(err.context("Pembaruan ditunda. Program dibuka kembali")),
             Err(reopen) => Err(err.context(format!("Program gagal dibuka kembali: {reopen}"))),
         };
@@ -367,6 +408,12 @@ fn install(
         })?;
         fs::rename(&backup, target).with_context(|| {
             format!("Gagal memulihkan cadangan di {}. {err:#}", backup.display())
+        })?;
+        restore_template(stage, &template).with_context(|| {
+            format!(
+                "Gagal memulihkan template. Cadangan: {}. {err:#}",
+                stage.display()
+            )
         })?;
         drop(lock);
         restart(target, stage).context("Versi sebelumnya dipulihkan, tetapi gagal dibuka")?;
@@ -530,7 +577,14 @@ pub fn cleanup_after_restart(install_dir: &Path) {
                 return;
             }
         }
-        for name in [HELPER_EXE, BACKUP_EXE, PENDING_EXE, READY] {
+        for name in [
+            HELPER_EXE,
+            BACKUP_EXE,
+            PENDING_EXE,
+            BACKUP_TEMPLATE,
+            PENDING_TEMPLATE,
+            READY,
+        ] {
             let _ = fs::remove_file(stage.join(name));
         }
         let _ = fs::remove_dir(stage);
@@ -577,6 +631,54 @@ mod tests {
     }
 
     #[test]
+    fn replaces_both_files_and_can_restore_the_previous_pair() {
+        let folder = tempfile::tempdir().unwrap();
+        let stage = tempfile::tempdir_in(folder.path()).unwrap();
+        let exe = folder.path().join(EXE);
+        let template = folder.path().join(TEMPLATE_SLIP);
+        fs::create_dir_all(template.parent().unwrap()).unwrap();
+        fs::write(&exe, b"old exe").unwrap();
+        fs::write(&template, b"old template").unwrap();
+        fs::write(stage.path().join(PENDING_EXE), b"new exe").unwrap();
+        fs::write(stage.path().join(PENDING_TEMPLATE), b"new template").unwrap();
+
+        replace_files(stage.path(), &exe, &template, &mut true).unwrap();
+        assert_eq!(fs::read(&exe).unwrap(), b"new exe");
+        assert_eq!(fs::read(&template).unwrap(), b"new template");
+
+        fs::rename(stage.path().join(BACKUP_EXE), &exe).unwrap();
+        restore_template(stage.path(), &template).unwrap();
+        assert_eq!(fs::read(&exe).unwrap(), b"old exe");
+        assert_eq!(fs::read(&template).unwrap(), b"old template");
+    }
+
+    #[test]
+    fn failed_exe_install_restores_or_removes_the_template() {
+        for previously_installed in [false, true] {
+            let folder = tempfile::tempdir().unwrap();
+            let stage = tempfile::tempdir_in(folder.path()).unwrap();
+            let exe = folder.path().join(EXE);
+            let template = folder.path().join(TEMPLATE_SLIP);
+            fs::write(&exe, b"old exe").unwrap();
+            if previously_installed {
+                fs::create_dir_all(template.parent().unwrap()).unwrap();
+                fs::write(&template, b"old template").unwrap();
+            }
+            fs::write(stage.path().join(PENDING_TEMPLATE), b"new template").unwrap();
+
+            let mut safe_to_clean = true;
+            assert!(replace_files(stage.path(), &exe, &template, &mut safe_to_clean).is_err());
+            assert!(safe_to_clean);
+            assert_eq!(fs::read(&exe).unwrap(), b"old exe");
+            if previously_installed {
+                assert_eq!(fs::read(&template).unwrap(), b"old template");
+            } else {
+                assert!(!template.exists());
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "requires access to public GitHub Releases"]
     fn downloads_and_extracts_latest_public_package() {
         let release = check_from(&Version::new(0, 0, 0)).unwrap().unwrap();
@@ -586,6 +688,9 @@ mod tests {
         let mut signature = [0; 2];
         exe.read_exact(&mut signature).unwrap();
         assert_eq!(&signature, b"MZ");
-        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+        let mut template = File::open(folder.path().join(PENDING_TEMPLATE)).unwrap();
+        template.read_exact(&mut signature).unwrap();
+        assert_eq!(&signature, b"PK");
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 2);
     }
 }
